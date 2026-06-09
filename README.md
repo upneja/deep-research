@@ -1,187 +1,152 @@
 # Deep Research
 
-**Adversarial Multi-Agent Analysis Engine — A Claude Code Skill**
+**An adversarial multi-agent analysis skill for Claude Code.**
+
+A single AI response gives you one line of reasoning. It anchors early, hedges, and lands on a safe middle-ground answer. For hard questions — strategy, architecture, real trade-offs — that's not enough.
+
+Deep Research runs the question through parallel advocate/critic agent pairs, each arguing from a genuinely distinct school of thought, then synthesizes what survived the cross-examination into a layered brief. Every layer gets adversarially checked, including the synthesis itself.
+
+This repo contains the full implementation: a `SKILL.md` orchestration spec plus four agent prompt templates. It runs as a personal skill inside Claude Code — there's no separate runtime or server.
 
 ---
 
-## The Problem
-
-AI gives you one line of reasoning. It anchors early, hedges, and delivers a safe middle-ground answer. For hard questions — strategy, architecture, trade-offs — this is inadequate.
-
-Reasoning models add inflection points to a single line. **Deep Research adds multiple lines.**
-
----
-
-## What It Is
-
-Deep Research is a Claude Code skill that parallelizes reasoning across genuinely distinct schools of thought, then stress-tests every conclusion through adversarial debate before delivering a layered executive brief.
-
-It's the first implementation of a broader thesis: on a flat-rate AI subscription ($100–$200/mo), most subscribers don't come close to their token limits. The rational play is to trade compute for rigor. This skill does that deliberately — **luxury AI, not faster answers. Deeper ones.**
-
----
-
-## The Two-Wave Engine
+## How It Works
 
 ```
-Question In
+Question in
     │
     ▼
-┌─────────────────────────────────┐
-│  GATE: Score on 3 axes          │
-│  Ambiguity / Consequence /      │
-│  Breadth — need 2+ to fire      │
-└──────────────┬──────────────────┘
-               ▼
-  "How hard? Light / Standard / Heavy"
-               │
-               ▼
-  Propose N directions → User confirms
-               │
-      ═════════╪═════════
-      WAVE 1  (parallel)
-      ═════════╪═════════
-               │
-  [Advocate 1] [Advocate 2] ... [Advocate N]
-   Go deep.    Go deep.         Go deep.
-   No hedging. No hedging.      No hedging.
-               │
-      ═════════╪═════════
-      WAVE 2  (parallel)
-      ═════════╪═════════
-               │
-  [Critic 1]   [Critic 2]   ... [Critic N]
-   Attack the  Attack the        Attack the
-   advocate.   advocate.         advocate.
-               │
-               ▼
-       ┌───────────────┐
-       │  Orchestrator  │
-       │  Synthesize    │
-       │  what survived │
-       └───────┬───────┘
-               ▼
-       ┌───────────────┐
-       │ Meta-Steelman  │
-       │ Attack the     │
-       │ synthesis      │
-       └───────┬───────┘
-               ▼
-       Layered Output
+GATE — score on 3 binary axes
+(Ambiguity / Consequence / Breadth — 2+ to fire)
+    │
+    ▼
+"How hard should I go?" → Light / Standard / Heavy
+    │
+    ▼
+Propose N directions (distinct lenses) → user confirms
+    │
+    ▼
+WAVE 1 — N advocate agents, in parallel
+each builds the strongest case for one lens
+    │
+    ▼
+WAVE 2 — N critic agents, in parallel
+each attacks one advocate's actual output
+    │
+    ▼
+Orchestrator — judges the debates, takes a position
+    │
+    ▼
+Meta-steelman — attacks the synthesis itself
+    │
+    ▼
+Layered output: verdict → surviving args → killed args → meta-critique
 ```
 
-**Wave 1** launches N advocate agents simultaneously. Each receives the question and one assigned lens — a genuinely distinct school of thought (not a variation on the same idea). They build the strongest possible case from that perspective.
+### 1. The gate
 
-**Wave 2** launches N critic agents simultaneously. Each receives a Wave 1 advocate's full output and attacks it — structural flaws, weakest assumptions, hidden costs, failure modes. Critics engage with real arguments, not strawmen, because they run after Wave 1 completes.
+Every incoming question is scored on three binary axes:
 
-**Orchestrator** reads all N advocate/critic pairs. It finds arguments that survived intact, arguments that got damaged, unexpected convergences, and synthesizes a position.
+| Axis | Scores 1 if... |
+|------|----------------|
+| **Ambiguity** | Multiple valid interpretations or approaches exist |
+| **Consequence** | Getting it wrong has real downstream cost |
+| **Breadth** | Genuinely distinct schools of thought bear on the answer |
 
-**Meta-Steelman** attacks the synthesis — what the orchestrator underweighted, biases introduced in synthesis, whether the conclusion is actually supported. The check on the check.
+Two or more points and the skill offers to fire: *"This looks like it'd benefit from deep research. How hard should I go?"* The user picks an intensity — or declines, and the skill stands down. Simple factual questions never trip the gate.
 
----
+### 2. Direction proposal
 
-## The GATE Scoring System
+The skill proposes N directions and waits for confirmation. Each direction is a *lens*, not an option: "operational complexity" and "team autonomy" are lenses; "microservices vs. monolith" restated two ways is not.
 
-Every incoming question is scored on three binary axes before Deep Research fires:
+### 3. Wave 1 — advocates (parallel)
 
-| Axis | Measures | Scores 1 if... |
-|------|----------|----------------|
-| **Ambiguity** | Multiple valid interpretations exist | "Should we use X?" not "How do I install X?" |
-| **Consequence** | High cost to getting it wrong | Architecture, strategy, hiring, trade-offs |
-| **Breadth** | Genuinely distinct schools of thought | Design philosophy, tooling choices, business |
+N agents launch simultaneously, one per direction, using `advocate-prompt.md`. Each builds the strongest possible case from its assigned lens — no hedging, no weasel words, evidence-backed, capped at 800 words.
 
-**Activation threshold: 2 or more axes score 1.**
+### 4. Wave 2 — critics (parallel)
 
-When gating fires, the skill asks: *"This looks like it'd benefit from deep research. How hard should I go?"* The user picks intensity — or declines, and the skill stands down immediately.
+After Wave 1 completes, N critic agents launch using `critic-prompt.md`. Each receives one advocate's full output and goes after structural flaws: weak assumptions, cherry-picked evidence, hidden costs, critical omissions. Running Wave 2 strictly after Wave 1 is the load-bearing design choice — critics attack real arguments, not strawmen.
 
----
+### 5. Orchestrator
 
-## Agent Scale by Intensity
+A single agent (`orchestrator-prompt.md`) reads all N debates and judges them — which arguments survived intact, which got dismantled, where directions unexpectedly converged, where surviving arguments still conflict. It must take a position, not average everything into mush.
 
-| Intensity | Directions | Advocates | Critics | Orchestrator | Meta-Steelman | Total Agents |
-|-----------|-----------|-----------|---------|-------------|---------------|-------------|
-| **Light** | 3 | 3 | 3 | 1 | 1 | **8** |
-| **Standard** | 5 | 5 | 5 | 1 | 1 | **12** |
-| **Heavy** | 8+ | 8+ | 8+ | 1 | 1 | **18+** |
+### 6. Meta-steelman
+
+The orchestrator is a single point of failure, so a final agent (`meta-steelman-prompt.md`) attacks the synthesis: cherry-picking, false convergence, conclusions the debates don't actually support. If the synthesis is solid, it says so. If not, it amends the verdict.
 
 ---
 
-## Output Layers
+## Intensity Levels
 
-You read as deep as you need. Stop whenever you've heard enough.
+| Intensity | Directions | Advocates | Critics | Orchestrator | Meta-steelman | Total agents |
+|-----------|-----------|-----------|---------|--------------|---------------|--------------|
+| Light | 3 | 3 | 3 | 1 | 1 | 8 |
+| Standard | 5 | 5 | 5 | 1 | 1 | 12 |
+| Heavy | 8+ | 8+ | 8+ | 1 | 1 | 18+ |
 
-1. **Verdict** — 3 lines. The position. Act on this alone if it's clear.
-2. **Surviving Arguments** — What held up under attack and why. One paragraph each.
-3. **Killed Arguments** — What was considered and dismantled. One line each.
-4. **Meta-Critique** — What might be wrong with the conclusion itself.
-5. **Raw Debates** — Full advocate/critic exchanges, available on request.
+Advocates and critics run in parallel within each wave, so N agents cost roughly the wall-clock time of one. You're buying depth, not waiting for it.
+
+---
+
+## Output
+
+Layered so the reader stops at their depth:
+
+1. **Verdict** — 3 lines. Act on this alone if it's clear.
+2. **Surviving arguments** — what held up under attack and why.
+3. **Killed arguments** — what was considered and dismantled, one line each.
+4. **Meta-critique** — what might be wrong with the conclusion itself.
+5. **Raw debates** — full advocate/critic exchanges, on request.
+
+---
+
+## Install
+
+Copy the `skill/` directory into your Claude Code personal skills folder:
+
+```bash
+git clone https://github.com/upneja/deep-research.git
+cp -r deep-research/skill ~/.claude/skills/deep-research
+```
+
+Claude Code picks it up automatically. From then on, any question that trips the gate gets the "how hard should I go?" prompt. You can also invoke it directly by asking for "deep research on [question]". Saying "just answer" or "skip" stands it down.
+
+Requires Claude Code with subagent (Task/Agent tool) support. No other dependencies.
+
+---
+
+## Repo Layout
+
+```
+deep-research/
+├── README.md
+└── skill/
+    ├── SKILL.md                  # Gate logic + orchestration flow
+    ├── advocate-prompt.md        # Wave 1 agent template
+    ├── critic-prompt.md          # Wave 2 agent template
+    ├── orchestrator-prompt.md    # Synthesis agent template
+    └── meta-steelman-prompt.md   # Final adversarial check template
+```
+
+The implementation is prompts and orchestration instructions — `SKILL.md` tells Claude Code when to fire, how to dispatch agents in parallel waves, and how to assemble the layered output. The four templates use `{{PLACEHOLDER}}` substitution for the question, direction, and upstream agent outputs.
 
 ---
 
 ## When to Use It
 
-**Use Deep Research when:**
-- The question involves meaningful trade-offs with no obvious right answer
-- Getting it wrong has real downstream cost (architecture decisions, strategy, hiring)
-- Multiple disciplines or schools of thought bear on the answer
-- You want to stress-test a position you already hold
+**Good fits:** meaningful trade-offs with no obvious right answer, decisions with real downstream cost, questions where multiple disciplines disagree, stress-testing a position you already hold.
 
-**Do not use it for:**
-- Simple factual questions ("how do I install X")
-- Tasks where speed matters more than depth
-- Questions with a clear correct answer (gating will prevent it from firing)
+**Bad fits:** factual lookups, anything where speed beats depth, questions with one established answer. The gate exists to keep these out.
 
 ---
 
 ## Design Principles
 
-**Steelmanning is non-negotiable.** Every layer gets adversarial review. Remove it from any layer and the whole system degrades — you're back to theater, not analysis.
-
-**Directions are lenses, not options.** Each advocate explores from a genuinely different school of thought. "Operational complexity" and "team autonomy" are lenses; "microservices vs. monolith" restated two ways are not.
-
-**Critics must engage with the actual argument.** Wave 2 runs after Wave 1 completes. Critics read real advocate output — they can't attack strawmen. This is the structural choice that makes the adversarial design work.
-
-**Output respects the reader.** A decision-maker who's heard enough in the TL;DR won't be swayed by more detail. The layered output lets them stop at their depth. The skill serves information; the user makes the call.
-
-**Parallel execution = no time penalty.** N agents exploring simultaneously takes the same wall-clock time as 1 agent. You're buying depth, not waiting for it.
-
----
-
-## Architecture
-
-```
-deep-research/
-│
-├── skill.md              # Claude Code skill definition
-│   ├── Trigger logic     # GATE scoring + intensity prompt
-│   ├── Direction proposal
-│   ├── Wave 1 dispatch   # Parallel advocate agents
-│   ├── Wave 2 dispatch   # Parallel critic agents
-│   ├── Orchestrator      # Synthesis of surviving arguments
-│   └── Meta-Steelman     # Final adversarial check
-│
-└── agents/
-    ├── advocate.md       # Advocate agent system prompt
-    ├── critic.md         # Critic agent system prompt
-    ├── orchestrator.md   # Synthesis agent system prompt
-    └── meta-steelman.md  # Final attack agent system prompt
-```
-
-The skill lives at `~/.claude/skills/deep-research/` for personal use within Claude Code.
-
----
-
-## Stack
-
-- **Runtime:** Claude Code (personal skills, `~/.claude/skills/`)
-- **Execution model:** Multi-agent parallel dispatch via Claude Code agent framework
-- **AI:** Anthropic Claude — Sonnet for advocates/critics, Opus for orchestrator/meta-steelman
-- **Prompt engineering:** Adversarial steelmanning, parallel decomposition, layered output synthesis
-
----
-
-## Status
-
-Under active development. Design spec complete. Skill implementation in progress.
+- **Adversarial review at every layer.** Advocates get critics, the synthesis gets a meta-steelman. Remove it from any layer and you're back to theater.
+- **Critics engage with the actual argument.** Wave ordering guarantees it.
+- **The synthesis judges, it doesn't average.** Directions that lost their debates get discounted, not blended in.
+- **Output respects the reader.** The verdict comes first; depth is opt-in.
 
 ---
 
